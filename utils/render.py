@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 from datetime import datetime
 
 import jsmin
@@ -43,11 +44,19 @@ def _file_hash(path: str) -> str:
 
 
 def _write_atomic(path: str, data: bytes) -> None:
-	os.makedirs(os.path.dirname(path), exist_ok=True)
-	tmp = path + '.tmp'
-	with open(tmp, 'wb') as f:
-		f.write(data)
-	os.replace(tmp, path)
+	directory = os.path.dirname(path) or '.'
+	os.makedirs(directory, exist_ok=True)
+	fd, tmp = tempfile.mkstemp(prefix='.write-', suffix='.tmp', dir=directory)
+	try:
+		with os.fdopen(fd, 'wb') as f:
+			f.write(data)
+		os.replace(tmp, path)
+	except BaseException:
+		try:
+			os.unlink(tmp)
+		except FileNotFoundError:
+			pass
+		raise
 
 
 # rcssmin only strips whitespace and comments. minify-html's CSS mode would also
@@ -92,16 +101,36 @@ def _stamp_service_worker(dest: str) -> None:
 	hashes = asset_hashes(dest)
 	with open(path, encoding='utf-8') as f:
 		source = f.read()
+	source = source.replace('__CACHE_HASH__', hashes['cache_hash'])
 	source = source.replace('__CSS_HASH__', hashes['css_hash'])
 	source = source.replace('__JS_HASH__', hashes['js_hash'])
 	_write_atomic(path, source.encode('utf-8'))
 
 
+def _tree_hash(dest: str, exclude: tuple[str, ...] = ('sw.js',)) -> str:
+	"""Short content hash covering every shipped asset except the service worker."""
+	digest = hashlib.sha256()
+	for root, dirs, files in os.walk(dest):
+		dirs.sort()
+		for name in sorted(files):
+			path = os.path.join(root, name)
+			rel = os.path.relpath(path, dest).replace(os.sep, '/')
+			if rel in exclude:
+				continue
+			digest.update(rel.encode('utf-8'))
+			digest.update(b'\0')
+			with open(path, 'rb') as f:
+				digest.update(f.read())
+			digest.update(b'\0')
+	return digest.hexdigest()[:8]
+
+
 def asset_hashes(dest: str = DIST_DIR) -> dict[str, str]:
-	"""Content hashes for cache-busting query strings."""
+	"""Content hashes for cache-busting query strings and the SW cache name."""
 	return {
 		'css_hash': _file_hash(os.path.join(dest, 'css', 'style.css')),
 		'js_hash': _file_hash(os.path.join(dest, 'js', 'app.js')),
+		'cache_hash': _tree_hash(dest),
 	}
 
 
@@ -178,13 +207,14 @@ def render_index(epg: dict, dest: str = DIST_DIR) -> str:
 def write_site(epg: dict, dest: str = DIST_DIR) -> dict:
 	"""Write the guide JSON files and the fully rendered `index.html` into `dest`."""
 	epg_bytes = json.dumps(epg, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+	html = render_index(epg, dest)
 	_write_atomic(os.path.join(dest, 'data', 'epg.json'), epg_bytes)
+	_write_atomic(os.path.join(dest, 'index.html'), html.encode('utf-8'))
 	# A few dozen bytes instead of the whole guide for the periodic check.
+	# Written last so a polling client never sees the new version before the
+	# matching HTML is in place.
 	version = json.dumps({'generated_at': epg['generated_at']}).encode('utf-8')
 	_write_atomic(os.path.join(dest, 'data', 'version.json'), version)
-
-	html = render_index(epg, dest)
-	_write_atomic(os.path.join(dest, 'index.html'), html.encode('utf-8'))
 
 	return {
 		'channels': len(epg['channels']),

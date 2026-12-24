@@ -1,7 +1,11 @@
+import asyncio
+import gzip
 from datetime import datetime
 
+import httpx
 import pytest
 
+import utils.xmltv as xmltv_module
 from utils.config import Config, EveningConfig, SourceConfig
 from utils.xmltv import PARIS, build_epg, evening_window, parse_xmltv_time, select_programs
 
@@ -159,3 +163,58 @@ def test_select_programs_falls_back_when_all_are_short():
 def test_select_programs_zero_means_keep_everything():
 	programs = [_program('20:45', '20:50', 'A'), _program('21:10', '23:15', 'Film')]
 	assert select_programs(programs, 0, 25) == programs
+
+
+class _QueueClient:
+	def __init__(self, items):
+		self.items = list(items)
+		self.calls = 0
+
+	async def get(self, url):
+		self.calls += 1
+		item = self.items.pop(0)
+		if isinstance(item, Exception):
+			raise item
+		return item
+
+
+def _response(status, url, body=b''):
+	return httpx.Response(status, content=body, request=httpx.Request('GET', url))
+
+
+def test_fetch_xml_retries_transient_failures(monkeypatch):
+	guide = b'<tv/>'
+	url = 'http://example.test/guide.xml.gz'
+	client = _QueueClient(
+		[
+			_response(503, url),
+			_response(200, url, gzip.compress(guide)),
+		]
+	)
+	monkeypatch.setattr(xmltv_module, 'get_client', lambda: client)
+	monkeypatch.setattr(xmltv_module, 'RETRY_BACKOFF_SECONDS', 0)
+
+	data = asyncio.run(
+		xmltv_module.fetch_xml(
+			Config(source=SourceConfig(url=url), evening=EveningConfig()),
+		)
+	)
+
+	assert data == guide
+	assert client.calls == 2
+
+
+def test_fetch_xml_does_not_retry_client_errors(monkeypatch):
+	url = 'http://example.test/guide.xml.gz'
+	client = _QueueClient([_response(404, url)])
+	monkeypatch.setattr(xmltv_module, 'get_client', lambda: client)
+	monkeypatch.setattr(xmltv_module, 'RETRY_BACKOFF_SECONDS', 0)
+
+	with pytest.raises(httpx.HTTPStatusError):
+		asyncio.run(
+			xmltv_module.fetch_xml(
+				Config(source=SourceConfig(url=url), evening=EveningConfig()),
+			)
+		)
+
+	assert client.calls == 1

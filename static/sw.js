@@ -6,12 +6,12 @@
  * (`data/*.json`) is network-first so a returning user gets the latest
  * program and the previous one only when offline.
  *
- * The build replaces the __CSS_HASH__ / __JS_HASH__ placeholders, so each
- * release gets its own cache (older ones are purged on activate) and the
- * precached URLs match the `?v=` ones the page actually requests.
+ * The build replaces the __CACHE_HASH__, __CSS_HASH__ and __JS_HASH__
+ * placeholders, so each release gets its own cache (older ones are purged on
+ * activate) and the precached URLs match the `?v=` ones the page requests.
  */
 
-const CACHE = "mamietv-__CSS_HASH__-__JS_HASH__";
+const CACHE = "mamietv-__CACHE_HASH__";
 
 const CORE = [
 	"./",
@@ -44,6 +44,19 @@ self.addEventListener("activate", (event) => {
 	);
 });
 
+function offlineResponse(message) {
+	return new Response(message, {
+		status: 503,
+		headers: { "Content-Type": "text/plain; charset=utf-8" },
+	});
+}
+
+// Query strings such as `?t=...` must not fragment the cache: keep one entry
+// per path and find it again when the network is unavailable.
+function canonicalCacheKey(url) {
+	return new Request(url.origin + url.pathname, { method: "GET" });
+}
+
 self.addEventListener("fetch", (event) => {
 	const request = event.request;
 	if (request.method !== "GET") return;
@@ -56,25 +69,23 @@ self.addEventListener("fetch", (event) => {
 		return;
 	}
 	if (url.pathname.includes("/data/")) {
-		event.respondWith(networkFirst(request));
+		event.respondWith(networkFirst(request, null, true, canonicalCacheKey(url)));
 		return;
 	}
 	event.respondWith(staleWhileRevalidate(request));
 });
 
-async function networkFirst(request, fallbackUrl, noStore) {
+async function networkFirst(request, fallbackUrl, noStore, cacheKey) {
 	const cache = await caches.open(CACHE);
+	const key = cacheKey || request;
 	try {
 		const response = await fetch(request, noStore ? { cache: "no-store" } : {});
-		if (response && response.ok) cache.put(request, response.clone());
+		if (response && response.ok) cache.put(key, response.clone());
 		return response;
 	} catch (error) {
-		const cached = (await cache.match(request)) || (fallbackUrl && (await cache.match(fallbackUrl)));
+		const cached = (await cache.match(key)) || (fallbackUrl && (await cache.match(fallbackUrl)));
 		if (cached) return cached;
-		return new Response("Hors ligne — le programme n'est pas encore disponible.", {
-			status: 503,
-			headers: { "Content-Type": "text/plain; charset=utf-8" },
-		});
+		return offlineResponse("Hors ligne — le programme n'est pas encore disponible.");
 	}
 }
 
@@ -86,6 +97,6 @@ async function staleWhileRevalidate(request) {
 			if (response && response.ok) cache.put(request, response.clone());
 			return response;
 		})
-		.catch(() => cached);
+		.catch(() => cached || offlineResponse("Hors ligne."));
 	return cached || network;
 }

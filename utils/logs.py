@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 
 import structlog
 
@@ -8,10 +9,11 @@ LOGLEVEL = os.getenv('LOGLEVEL', 'INFO').upper()
 
 def configure_logging() -> None:
 	"""Configure structlog with a readable console renderer."""
+	colors = sys.stderr.isatty()
 	processors = [
 		structlog.stdlib.PositionalArgumentsFormatter(),
 		structlog.processors.StackInfoRenderer(),
-		structlog.dev.ConsoleRenderer(colors=True),
+		structlog.dev.ConsoleRenderer(colors=colors),
 	]
 
 	structlog.configure(
@@ -25,7 +27,7 @@ def configure_logging() -> None:
 	handler = logging.StreamHandler()
 	handler.setFormatter(
 		structlog.stdlib.ProcessorFormatter(
-			processor=structlog.dev.ConsoleRenderer(colors=True),
+			processor=structlog.dev.ConsoleRenderer(colors=colors),
 			foreign_pre_chain=[
 				structlog.stdlib.add_log_level,
 				structlog.stdlib.PositionalArgumentsFormatter(),

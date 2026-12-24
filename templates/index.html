@@ -17,7 +17,7 @@
 {% macro channel_card(card, index) %}
 <section class="channel">
   <div class="channel-head">
-    {% if card.icon %}<img src="{{ card.icon }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% else %}<span class="no-logo">📺</span>{% endif %}
+    {% if card.icon %}<img src="{{ card.icon }}" alt="" width="40" height="40" loading="lazy" decoding="async" referrerpolicy="no-referrer">{% else %}<span class="no-logo">📺</span>{% endif %}
     <span class="channel-name">{{ card.name }}</span>
     {% if card.number %}<span class="channel-number">{{ card.number }}</span>{% endif %}
   </div>
@@ -32,7 +32,7 @@
 <body>
   <header class="topbar">
     <h1 class="brand">
-      <img class="brand-mark" src="icons/tv.png" width="30" height="30" alt="">
+      <img class="brand-mark" src="icons/tv.png" width="30" height="30" alt="" fetchpriority="high" decoding="async">
       <span class="brand-name">MamieTV</span>
     </h1>
     <button id="install" class="install" type="button" hidden>Installer</button>

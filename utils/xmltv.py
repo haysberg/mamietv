@@ -6,6 +6,7 @@ concern: we download once, parse with ElementTree, and hand the front-end a
 compact JSON.
 """
 
+import asyncio
 import gzip
 import re
 from datetime import datetime, timedelta, timezone
@@ -15,6 +16,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from utils.config import Config
+from utils.logs import logger
 
 PARIS = ZoneInfo('Europe/Paris')
 
@@ -49,6 +51,8 @@ TNT_NUMBERS = {
 
 FETCH_TIMEOUT = 60
 CONNECT_TIMEOUT = 10
+FETCH_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = 1.0
 USER_AGENT = 'MamieTV/1.0 (+https://github.com/haysberg/mamietv)'
 
 # XMLTV Fr labels that say nothing about the show ("Programme / Divertissement",
@@ -87,16 +91,37 @@ async def close_client() -> None:
 
 
 async def fetch_xml(config: Config) -> bytes:
-	"""Download the guide and return the (decompressed) XML bytes."""
-	response = await get_client().get(config.source.url)
-	response.raise_for_status()
+	"""Download the guide and return the (decompressed) XML bytes.
 
-	data = response.content
-	# The feed is served as a .gz file (Content-Type: application/x-gzip) with
-	# no Content-Encoding, so httpx hands back the compressed bytes untouched.
-	if data[:2] == b'\x1f\x8b':
-		data = gzip.decompress(data)
-	return data
+	Transient network errors and 5xx/429 responses are retried with a short
+	linear backoff so a blip does not leave the site stale for six hours.
+	"""
+	for attempt in range(1, FETCH_ATTEMPTS + 1):
+		try:
+			response = await get_client().get(config.source.url)
+			response.raise_for_status()
+
+			data = response.content
+			# The feed is served as a .gz file (Content-Type: application/x-gzip)
+			# with no Content-Encoding, so httpx hands back the compressed bytes
+			# untouched.
+			if data[:2] == b'\x1f\x8b':
+				data = gzip.decompress(data)
+			return data
+		except (httpx.TransportError, httpx.HTTPStatusError, OSError) as exc:
+			retryable = not isinstance(exc, httpx.HTTPStatusError) or (
+				exc.response.status_code == 429 or exc.response.status_code >= 500
+			)
+			if not retryable or attempt == FETCH_ATTEMPTS:
+				raise
+			logger.warning(
+				'Guide download failed, retrying',
+				attempt=attempt,
+				max_attempts=FETCH_ATTEMPTS,
+				error=str(exc),
+			)
+			await asyncio.sleep(RETRY_BACKOFF_SECONDS * attempt)
+	raise AssertionError('unreachable')
 
 
 def _timezone(offset: str | None):

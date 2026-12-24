@@ -36,9 +36,37 @@ def test_service_worker_is_versioned_with_the_asset_hashes(tmp_path):
 
 	with open(os.path.join(dest, 'sw.js'), encoding='utf-8') as f:
 		sw = f.read()
-	assert '__CSS_HASH__' not in sw and '__JS_HASH__' not in sw
+	assert '__CACHE_HASH__' not in sw and '__CSS_HASH__' not in sw and '__JS_HASH__' not in sw
+	assert f'mamietv-{hashes["cache_hash"]}' in sw
 	assert f'css/style.css?v={hashes["css_hash"]}' in sw
 	assert f'js/app.js?v={hashes["js_hash"]}' in sw
+
+
+def test_cache_hash_changes_when_any_shipped_asset_changes(tmp_path):
+	dest = str(tmp_path / 'dist')
+	render.copy_assets(dest)
+	before = render.asset_hashes(dest)['cache_hash']
+
+	with open(os.path.join(dest, 'icons', 'tv.png'), 'ab') as f:
+		f.write(b'\0')
+
+	assert render.asset_hashes(dest)['cache_hash'] != before
+
+
+def test_write_site_writes_version_json_last(tmp_path, monkeypatch):
+	dest = str(tmp_path / 'dist')
+	render.copy_assets(dest)
+	writes = []
+	real_write = render._write_atomic
+
+	def record(path, data):
+		writes.append(os.path.basename(path))
+		real_write(path, data)
+
+	monkeypatch.setattr(render, '_write_atomic', record)
+	render.write_site(_epg(), dest)
+
+	assert writes == ['epg.json', 'index.html', 'version.json']
 
 
 def _epg():

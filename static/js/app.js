@@ -48,6 +48,7 @@ function toggleProgram(row) {
     button.textContent = expanded ? "Moins de détails" : "Plus de détails";
     button.setAttribute("aria-expanded", String(expanded));
   }
+  if (reloadPending) reloadWhenIdle();
 }
 
 // Whether a description is cut off depends on the screen width and font, so
@@ -80,8 +81,7 @@ function reloadWhenIdle() {
 async function refresh() {
   lastRefresh = Date.now();
   try {
-    const url = VERSION_URL + "?t=" + Date.now();
-    const response = await fetch(url, { cache: "no-store" });
+    const response = await fetch(VERSION_URL, { cache: "no-store" });
     if (!response.ok) return;
     const data = await response.json();
     const current = channelsElement && channelsElement.getAttribute("data-generated-at");

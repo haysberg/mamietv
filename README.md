@@ -22,8 +22,10 @@ python3 -m http.server -d dist 8000   # aperçu local
    bandes-annonces) sont ignorés au moment de choisir. Un programme commencé
    avant 21 h est gardé s'il lui reste au moins 30 min (un match à 20 h 35),
    pas s'il se termine vers 21 h 25 (Quotidien, émissions d'avant-soirée).
-3. **Logos** (`utils/images.py`) : téléchargés en 96×96 (~6 ko au lieu de 130 ko)
-   dans `dist/channels/`, servis depuis notre origine (aucun hôte tiers).
+3. **Logos** (`utils/images.py`) : téléchargés en 96×96 (~6 ko au lieu de 130 ko),
+   mis en cache dans `.cache/logos/`, puis copiés dans `dist/channels/` et servis
+   depuis notre origine (aucun hôte tiers). En cas d'échec, le logo local de
+   secours est utilisé plutôt qu'un lien distant.
 4. **Rendu** (`utils/render.py`) : `dist/` est recréé à partir de `static/`
    (assets versionnés), puis `dist/index.html` (Jinja2 + `minify-html`) et
    `dist/data/epg.json` sont écrits de façon atomique, avec
@@ -100,8 +102,8 @@ channels = []             # liste blanche ; vide = tous les programmes du guide
 ```
 
 Variables d'environnement : `LOGLEVEL`, et `MAMIETV_STATIC_DIR`,
-`MAMIETV_TEMPLATES_DIR`, `MAMIETV_CONFIG`, `MAMIETV_DIST_DIR` pour déplacer les
-chemins.
+`MAMIETV_TEMPLATES_DIR`, `MAMIETV_CONFIG`, `MAMIETV_DIST_DIR`,
+`MAMIETV_CACHE_DIR` pour déplacer les chemins.
 
 ## PWA
 
